@@ -14,20 +14,22 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyTitle("GMASTER AirLab")]
 [assembly: AssemblyProduct("GMASTER AirLab")]
 [assembly: AssemblyDescription("空中系统设计与检录工作台")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 class Desktop : Form {
  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr w);
  [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr w);
  [DllImport("user32.dll")] static extern bool AreDpiAwarenessContextsEqual(IntPtr a,IntPtr b);
  static bool dpiTest;
  static bool lookTest;
+ static bool shareExport;
+ static bool mobilePreview;static int previewWidth=390;
  int dpi=96;
  int Px(int value){return (int)Math.Round(value*dpi/96.0);}
  Font toolbarFont;
  void FitDpi(int value){
   dpi=value>0?value:96;
   var area=Screen.FromHandle(Handle).WorkingArea;
-  MinimumSize=new Size(Math.Min(Px(850),area.Width),Math.Min(Px(610),area.Height));
+  MinimumSize=mobilePreview?new Size(Px(320),Px(600)):new Size(Math.Min(Px(850),area.Width),Math.Min(Px(610),area.Height));
   zone.Height=Px(44);
   var old=toolbarFont;
   toolbarFont=new Font("Microsoft YaHei UI",dpi*10f/72f,GraphicsUnit.Pixel);
@@ -49,7 +51,11 @@ class Desktop : Form {
  static string[] args;
  static void Report(string msg){if(audit)File.AppendAllText(Path.Combine(dir,"verify.log"),msg+"\r\n");else MessageBox.Show(msg,"AirLab");}
  [STAThread] static void Main(string[] argv){
-  args=argv;lookTest=argv.Length==1&&argv[0]=="--verify-look";dpiTest=argv.Length==1&&argv[0]=="--verify-dpi";audit=lookTest||dpiTest||(argv.Length==2&&argv[0]=="--verify");
+  args=argv;lookTest=argv.Length==1&&argv[0]=="--verify-look";dpiTest=argv.Length==1&&argv[0]=="--verify-dpi";shareExport=argv.Length==2&&argv[0]=="--export-share";audit=shareExport||lookTest||dpiTest||(argv.Length==2&&argv[0]=="--verify");
+  mobilePreview=argv.Length==2&&argv[0]=="--mobile-preview";if(mobilePreview){int width;if(Int32.TryParse(argv[1],out width))previewWidth=Math.Max(320,Math.Min(900,width));}
+#if MOBILE_PREVIEW
+  mobilePreview=true;
+#endif
   try{
    string cls=(string)Registry.GetValue(@"HKEY_CLASSES_ROOT\SldWorks.Application\CLSID","","");
    string raw=(string)Registry.GetValue(@"HKEY_CLASSES_ROOT\CLSID\"+cls+@"\LocalServer32","","");
@@ -79,13 +85,14 @@ class Desktop : Form {
   Load+=(o,e)=>{
    FitDpi((int)GetDpiForWindow(Handle));
    var area=Screen.FromHandle(Handle).WorkingArea;
-   Size=new Size(Math.Min(area.Width,Px(1480)),Math.Min(area.Height,Px(960)));
+   if(mobilePreview)ClientSize=new Size(Px(previewWidth),Math.Min(area.Height-Px(40),Px(844)));
+   else Size=new Size(Math.Min(area.Width,Px(1480)),Math.Min(area.Height,Px(960)));
    Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
   };
   FormClosing+=(o,e)=>{if(working&&!audit){e.Cancel=true;zone.Text="请等待只读导入结束后关闭。";}};
   Shown+=async(o,e)=>{
    try{
-    string store=Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),"GmasterAirLab",lookTest?"Library":dpiTest?"DpiCheck":audit?"Verification":"Library");
+    string store=Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),"GmasterAirLab",lookTest||shareExport?"Library":dpiTest?"DpiCheck":audit?"Verification":"Library");
     var env=await CoreWebView2Environment.CreateAsync(null,store,null);
     await view.EnsureCoreWebView2Async(env);
     var core=view.CoreWebView2;
@@ -95,18 +102,40 @@ class Desktop : Form {
     core.WebMessageReceived+=(s,m)=>{
      if(!String.Equals(page,m.Source,StringComparison.OrdinalIgnoreCase))return;
      string msg=m.TryGetWebMessageAsString();
-     if(msg=="ready"){zone.Enabled=true;if(args.Length==1&&args[0]=="--show-demo"){view.CoreWebView2.ExecuteScriptAsync("choose('demo').then(()=>switchTab('overview'))");}else if(lookTest)CheckLook();else if(dpiTest)CheckDpi();else if(args.Length>0){
+     if(msg.StartsWith("share:",StringComparison.Ordinal)){ExportShare(msg.Substring(6));return;}
+     if(msg.StartsWith("shareError:",StringComparison.Ordinal)){Report(msg);if(shareExport)Close();return;}
+     if(msg=="ready"){zone.Enabled=true;if(shareExport){core.ExecuteScriptAsync("buildSharePayload().then(r=>chrome.webview.postMessage('share:'+JSON.stringify(r))).catch(e=>chrome.webview.postMessage('shareError:'+e.message))");}else if(mobilePreview){}else if(args.Length==1&&args[0]=="--show-demo"){view.CoreWebView2.ExecuteScriptAsync("choose('demo').then(()=>switchTab('overview'))");}else if(lookTest)CheckLook();else if(dpiTest)CheckDpi();else if(args.Length>0){
       if(args[0]=="--refresh-appearance"){
        view.CoreWebView2.ExecuteScriptAsync("window.refreshAppearance=true;replacementId=activeId==='demo'?null:activeId").ContinueWith(t=>BeginInvoke((Action)(()=>Begin(args.Last()))));
       }else Begin(args.Last());
      }}
      if(msg=="open")Pick(false);if(msg=="folder")Pick(true);
+     if(msg.StartsWith("reload:",StringComparison.Ordinal))Begin(msg.Substring(7));
      if(msg=="drop"){var f=m.AdditionalObjects.OfType<CoreWebView2File>().FirstOrDefault();if(f!=null)Begin(f.Path);}
      if(msg.StartsWith("result:"))Finish(msg.Substring(7));
     };
     core.Navigate(page);
    }catch(Exception ex){Report(ex.ToString());Close();}
   };
+ }
+ void ExportShare(string json){
+  try{
+   var info=new JavaScriptSerializer{MaxJsonLength=Int32.MaxValue}.Deserialize<Dictionary<string,object>>(json);
+   string payload=(string)info["payload"];Convert.FromBase64String(payload);
+   string source=File.ReadAllText(Path.Combine(dir,"RM2027_AirLab.html"));
+   const string marker="<script id=\"airlab-bundle\" type=\"application/octet-stream\"></script>";
+   if(source.IndexOf(marker,StringComparison.Ordinal)<0)throw new Exception("网页文件版本不匹配，请使用配套的新版 HTML。");
+   string destination;
+   if(shareExport)destination=Path.GetFullPath(args[1]);
+   else using(var dialog=new SaveFileDialog{Filter="离线分享版 (*.html)|*.html",FileName="GMASTER AirLab - "+info["count"]+" 个版本.html",OverwritePrompt=true}){
+    if(dialog.ShowDialog(this)!=DialogResult.OK)return;destination=dialog.FileName;
+   }
+   if(Path.GetFullPath(destination).Equals(Path.GetFullPath(Path.Combine(dir,"RM2027_AirLab.html")),StringComparison.OrdinalIgnoreCase))throw new Exception("请另存分享版，保留桌面程序的原网页文件。");
+   source=source.Replace(marker,"<script id=\"airlab-bundle\" type=\"application/octet-stream\">"+payload+"</script>");
+   File.WriteAllText(destination,source,new System.Text.UTF8Encoding(false));
+   if(shareExport){Report("Share generated: "+info["count"]+" versions | "+destination);Close();}
+   else MessageBox.Show(this,"分享版已生成，包含 "+info["count"]+" 个版本。\r\n把此 HTML 发给对方，用新版 Edge 或 Chrome 直接打开即可，无需安装 SW。\r\n\r\n"+destination,"GMASTER AirLab");
+  }catch(Exception error){Report("分享版生成失败："+error.Message);if(shareExport)Close();}
  }
  async void CheckLook(){
   try{
@@ -159,6 +188,8 @@ class Desktop : Form {
  }
  async void Finish(string text){
   working=false;zone.Text="  "+text+"    ·    拖入下一个总装或文件夹，或点击选择";
+  if(view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"swBusy\",\"value\":false}");
+  if(text.StartsWith("导入失败",StringComparison.Ordinal)&&view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"swError\"}");
   if(audit){
    try{
     await System.Threading.Tasks.Task.Delay(1450);
@@ -174,6 +205,7 @@ class Desktop : Form {
   try{
    string path=Resolve(input);if(path==null)return;
    working=true;zone.Text="正在启动独立的 SOLIDWORKS 会话并读取 "+Path.GetFileName(path)+"    ·    请稍候";
+   view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"swBusy\",\"value\":true}");
    Thread t=new Thread(()=>{
     try{
      string json=new JavaScriptSerializer{MaxJsonLength=Int32.MaxValue}.Serialize(Cad.Read(path,swPath,msg=>{
@@ -182,6 +214,6 @@ class Desktop : Form {
      BeginInvoke((Action)(()=>{try{view.CoreWebView2.PostWebMessageAsJson(json);}catch(Exception e){Finish(e.Message);}}));
     }catch(Exception e){string error=e.Message;BeginInvoke((Action)(()=>Finish("导入失败 · "+error)));}
    });t.SetApartmentState(ApartmentState.STA);t.Start();
-  }catch(Exception ex){Finish(ex.Message);}
+  }catch(Exception ex){Finish("导入失败 · "+ex.Message);}
  }
 }

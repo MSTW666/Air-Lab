@@ -1,4 +1,45 @@
 let libraryDB,activeId='demo',catalog=[],replaceModel;
+const parsedModels=new Map();
+function cacheParsedModel(id,model){
+ parsedModels.delete(id);parsedModels.set(id,model);
+ while(parsedModels.size>3)parsedModels.delete(parsedModels.keys().next().value);
+ return model;
+}
+function warmModelCache(){
+ const ids=catalog.filter(c=>c.id!=='demo').slice(0,3).map(c=>c.id);
+ const run=async()=>{
+  if(busy||nativeReading){setTimeout(run,400);return;}
+  const id=ids.shift();if(!id)return;
+  try{if(!parsedModels.has(id)){const rec=await dbOp('get',id);if(rec)cacheParsedModel(id,parseModel(rec.files,rec.orientation))}}catch(e){console.warn('模型预缓存未完成',e)}
+  if(ids.length)schedule();
+ };
+ const schedule=()=>typeof requestIdleCallback==='function'?requestIdleCallback(run,{timeout:1800}):setTimeout(run,500);
+ schedule();
+}
+// Weld by position across render/material chunks belonging to the same part.
+// Keep open boundaries and creases, never coplanar tessellation diagonals.
+function prepareFeatureEdges(meshes){
+ const parts=new Map(),lists=meshes.map(()=>[]),crease=Math.cos(25*Math.PI/180);
+ meshes.forEach((m,mi)=>{
+  if(!parts.has(m.name))parts.set(m.name,new Map());
+  const edges=parts.get(m.name),p=m.pos,f=m.faces;
+  const key=i=>p[i*3]+','+p[i*3+1]+','+p[i*3+2];
+  for(let t=0;t<f.length;t+=3){
+   const ids=[f[t],f[t+1],f[t+2]],a=ids[0]*3,b=ids[1]*3,c=ids[2]*3;
+   const u=[p[b]-p[a],p[b+1]-p[a+1],p[b+2]-p[a+2]],v=[p[c]-p[a],p[c+1]-p[a+1],p[c+2]-p[a+2]];
+   let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n);
+   if(!len)continue;n=n.map(x=>x/len);
+   for(let j=0;j<3;j++){
+    const x=ids[j],y=ids[(j+1)%3],kx=key(x),ky=key(y);if(kx===ky)continue;
+    const k=kx<ky?kx+'|'+ky:ky+'|'+kx,old=edges.get(k);
+    if(old){old.count++;if(Math.abs(old.n[0]*n[0]+old.n[1]*n[1]+old.n[2]*n[2])<crease)old.sharp=true}
+    else edges.set(k,{mi,x,y,n,count:1,sharp:false});
+   }
+  }
+ });
+ for(const edges of parts.values())for(const e of edges.values())if(e.count===1||e.sharp||e.count>2)lists[e.mi].push(e.x,e.y);
+ meshes.forEach((m,i)=>m.edges=new Uint16Array(lists[i]));
+}
 function parseModel(files,orientation=[]){
  let chunks=[],total=0;
  const native=!!files[0]?.matrix; if(native){chunks=swChunks(files);total=chunks.reduce((n,c)=>n+c.a.length/9,0)}else for(let file of files){
@@ -25,10 +66,10 @@ function parseModel(files,orientation=[]){
  }
  for(const axis of orientation){
   if(!['x','y','z'].includes(axis))continue;
-  for(const c of chunks)for(let j=0;j<c.a.length;j+=3){
-   const [x,y,z]=c.a.slice(j,j+3);
+  for(const c of chunks)for(const points of [c.a,c.line].filter(Boolean))for(let j=0;j<points.length;j+=3){
+   const [x,y,z]=points.slice(j,j+3);
    const v=axis==='x'?[x,-z,y]:axis==='y'?[z,y,-x]:[-y,x,z];
-   c.a[j]=v[0];c.a[j+1]=v[1];c.a[j+2]=v[2]
+   points[j]=v[0];points[j+1]=v[1];points[j+2]=v[2]
   }
  }
  if(!total)throw Error('没有可展示的三角面');
@@ -84,10 +125,27 @@ function parseModel(files,orientation=[]){
    meshes.push({id:i+100,name,pos,nor,faces,edges,shift,color:valid?appearance.slice(0,3):[.55,.56,.58],carbon:/carbon fiber|碳纤维|Thornel/i.test(material||'')?1:0,texScale:1/(scale*31.75),finish:[valid?Math.max(0,appearance[5]||0):.25,valid?Math.max(0,appearance[6]||0):.4,/alumin|铝|steel|钢|titan|钛|copper|铜|brass/i.test(material||'')?1:0],material:material||''})
   }
  });
+ prepareFeatureEdges(meshes);
  prepareShading(meshes);
- return {meshes,size,count:new Set(chunks.map(c=>c.name)).size}
+ const cadNames=new Set(chunks.filter(c=>c.line!==null&&c.line!==undefined).map(c=>c.name));
+ for(const m of meshes)if(cadNames.has(m.name))m.edges=new Uint16Array(0);
+ for(const c of chunks)if(c.line?.length){
+  const source=meshes.find(m=>m.name===c.name),line=c.line;
+  for(let s=0;s<line.length;s+=196602){
+   const length=Math.min(196602,line.length-s),n=length/3,pos=new Int16Array(length),nor=new Int8Array(n*4);
+   for(let j=0;j<length;j++)pos[j]=Math.round((line[s+j]-center[j%3])*scale*200);
+   for(let j=0;j<n;j++){nor[j*4+1]=127;nor[j*4+3]=-1}
+   meshes.push({...source,pos,nor,faces:new Uint16Array(0),edges:Uint16Array.from({length:n},(_,i)=>i),lineOnly:true});
+  }
+ }
+ return {meshes,size,count:new Set(chunks.map(c=>c.name)).size,cadParts:cadNames.size,cadEdgeCount:files.reduce((n,f)=>n+(f.cadEdgeCount||0),0),cadEdgeFailed:files.reduce((n,f)=>n+(f.cadEdgeFailed||0),0)}
 }
 function dbOp(method,value){
+ if(sharedData){
+  if(method==='get')return Promise.resolve(shareModels.get(value));
+  if(method==='put'){shareModels.set(value.id,value);return Promise.resolve(value.id)}
+  if(method==='delete'){shareModels.delete(value);return Promise.resolve()}
+ }
  return new Promise((resolve,reject)=>{
   const tx=libraryDB.transaction('models',['put','delete'].includes(method)?'readwrite':'readonly'),req=tx.objectStore('models')[method](value);
   tx.oncomplete=()=>resolve(req.result);tx.onabort=()=>reject(tx.error)
@@ -99,6 +157,7 @@ function libUI(){
  $('versions').value=activeId;
  for(let b of $$('#library [data-step]'))b.disabled=catalog.length<2;
  $('versionCount').textContent=(index+1)+' / '+catalog.length
+ if(typeof syncOrbitCatalog==='function')syncOrbitCatalog();
 }
 let busy=false,replacementId=null;
 async function storeImported(rec,model){
@@ -108,11 +167,11 @@ async function storeImported(rec,model){
   if(!window.refreshAppearance&&!confirm('替换“'+old.name+'”的模型？保留重量、BOM 和所有记录，方向重置。请随后复核参数。')){replacementId=null;return false}
   rec={...rec,id,name:old.name,orientation:window.refreshAppearance?(old.orientation||[]):[]};
   if(window.refreshAppearance){model=parseModel(rec.files,rec.orientation);window.refreshAppearance=false}
-  await dbOp('put',rec);replacementId=null;
+  await dbOp('put',rec);cacheParsedModel(rec.id,model);replacementId=null;
   if(activeId===id){replaceModel(model,rec);libUI()}else await choose(id,rec,model);
   toast('模型已替换，原有记录已保留。');return true
  }
- await dbOp('put',rec);catalog.push({id:rec.id,name:rec.name});await choose(rec.id,rec,model);return true
+ await dbOp('put',rec);cacheParsedModel(rec.id,model);catalog.push({id:rec.id,name:rec.name});await choose(rec.id,rec,model);return true
 }
 async function manageModel(action){
  if(busy)return;
@@ -126,44 +185,78 @@ async function manageModel(action){
  const id=activeId,name=catalog.find(c=>c.id===id).name;
  if(!confirm('删除“'+name+'”？该版本模型、重量、BOM、检查及测试记录将一并删除。建议先导出 JSON。电脑上的源 CAD 文件会保留。'))return;
  await choose('demo');if(activeId!=='demo')return;
- try{await dbOp('delete',id);localStorage.removeItem('airlab.version.'+id);catalog=catalog.filter(c=>c.id!==id);replacementId=null;libUI();toast('版本已删除。')}catch(e){alert('删除失败。'+e.message)}
+ try{await dbOp('delete',id);parsedModels.delete(id);appStorage.removeItem(versionKey(id));catalog=catalog.filter(c=>c.id!==id);replacementId=null;libUI();toast('版本已删除。')}catch(e){alert('删除失败。'+e.message)}
 }
-async function choose(id,provided,parsed){
- if(busy||id===activeId)return;
+async function choose(id,provided,parsed,options={}){
+ if(busy){libUI();return;}
+ if(id===activeId)return;
  replacementId=null;
  busy=true;
  try{
   let rec=provided||(id==='demo'?null:await dbOp('get',id));
   if(id!=='demo'&&!rec)throw Error('未找到该版本');
-  const model=rec?(parsed||parseModel(rec.files,rec.orientation)):null;
-  let nextKey=id==='demo'?'gmaster.airlab.v2':'airlab.version.'+id;
-  let raw=localStorage.getItem(nextKey),next=raw?validate(JSON.parse(raw)):defaults();
+  const model=rec?cacheParsedModel(id,parsed||parsedModels.get(id)||parseModel(rec.files,rec.orientation)):null;
+  let nextKey=versionKey(id);
+  let raw=appStorage.getItem(nextKey),next=raw?validate(JSON.parse(raw)):defaults();
   if(!raw&&rec)next.fields.project=rec.name;
   if(!persist||corrupt)throw Error('当前记录无法保存，请先导出备份。');
-  localStorage.setItem('airlab.current',id);
-  activeId=id;key=nextKey;state=next;replaceModel(model,rec);loadUI();libUI();save()
+  appStorage.setItem(currentVersionKey(),id);
+  activeId=id;key=nextKey;state=next;
+  const transition=replaceModel(model,rec,options);loadUI();libUI();save();await transition;
  }catch(e){alert('切换失败。'+e.message);libUI()}finally{busy=false}
 }
 async function initLibrary(){
  const bar=$('library');
  catalog=[{id:'demo',name:'小飞机总装 · Demo 12.12'}];libUI();
+ if(sharedData){
+  catalog=sharedData.catalog.map(c=>({...c}));libUI();
+  bar.querySelector('small').textContent='离线分享版 · 已内置 '+catalog.length+' 个版本 · 左右切换查看';
+  $('addModel').hidden=true;
+  const current=appStorage.getItem(currentVersionKey())||sharedData.current;
+  if(catalog.some(c=>c.id===current))await choose(current);
+  bindLibraryNavigation();setupOrbitScene();warmModelCache();return;
+ }
  try{
  libraryDB=await new Promise((resolve,reject)=>{let req=indexedDB.open('AirLab.models',1);req.onupgradeneeded=()=>req.result.createObjectStore('models',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
  await new Promise((resolve,reject)=>{let q=libraryDB.transaction('models').objectStore('models').openCursor();q.onsuccess=()=>{let c=q.result;if(!c)return resolve();catalog.push({id:c.key,name:c.value.name});c.continue()};q.onerror=()=>reject(q.error)});
- libUI();let id=localStorage.getItem('airlab.current');if(catalog.some(m=>m.id===id))await choose(id);
+ libUI();let id=appStorage.getItem(currentVersionKey());if(catalog.some(m=>m.id===id))await choose(id);
  }catch{bar.querySelector('small').textContent='模型库不可用，请允许本地存储';return}
  nativeInit();
+ setupShareButton();
  const management=document.createElement('div');management.className='nativeBar';
  management.innerHTML='<button id="replaceVersion">替换当前模型</button><button id="deleteVersion" class="bad">删除当前版本</button>';
  bar.after(management);
  $('replaceVersion').onclick=()=>manageModel('replace');$('deleteVersion').onclick=()=>manageModel('delete');
- $('versions').onchange=e=>choose(e.target.value);
- const step=n=>choose(catalog[(catalog.findIndex(m=>m.id===activeId)+n+catalog.length)%catalog.length].id);
- bar.onclick=e=>{const b=e.target.closest('button');if(b?.dataset.step)step(+b.dataset.step);if(b?.id==='addModel'){replacementId=null;$('modelFiles').click()}};
- let touch;bar.ontouchstart=e=>touch=e.touches[0].clientX;bar.ontouchend=e=>{let dx=e.changedTouches[0].clientX-touch;if(Math.abs(dx)>55)step(dx<0?1:-1)};
+ setupModelManager();
+ bindLibraryNavigation();
+ setupOrbitScene();
+ warmModelCache();
  $('modelFiles').onchange=e=>{
   const files=Array.from(e.target.files);e.target.value='';importSelection(files)
  }
+}
+function setupModelManager(){
+ const bar=$('library'),manager=document.createElement('details');manager.id='modelManager';
+ manager.innerHTML='<summary>模型管理 <span aria-hidden="true">⌄</span></summary><div class="managerBody"><div class="managerHeading"><b>模型管理</b><button type="button" class="flat" aria-label="关闭模型管理">'+icon('close')+'</button></div><div class="managerImports nativeBar"></div></div>';
+ const body=manager.querySelector('.managerBody'),imports=manager.querySelector('.managerImports');
+ for(const id of ['addModel','shareBuild'])if($(id))imports.append($(id));
+ const note=bar.querySelector('small');if(note)body.append(note);
+ for(const row of [...bar.parentElement.querySelectorAll('.nativeBar')])if(!manager.contains(row))body.append(row);
+ bar.append(manager);
+ manager.querySelector('.managerHeading button').onclick=()=>manager.open=false;
+ document.addEventListener('click',e=>{if(!manager.contains(e.target))manager.open=false});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')manager.open=false});
+}
+function bindLibraryNavigation(){
+ const bar=$('library');
+ $('versions').onchange=e=>{const direction=Math.sign(catalog.findIndex(c=>c.id===e.target.value)-catalog.findIndex(c=>c.id===activeId))||1;choose(e.target.value,undefined,undefined,{animate:true,direction})};
+ bar.onclick=e=>{const b=e.target.closest('button');if(b?.dataset.step)stepModel(+b.dataset.step);if(b?.id==='addModel'){replacementId=null;$('modelFiles').click()}};
+ let touch;bar.ontouchstart=e=>touch=e.target.closest('#modelManager')?null:e.touches[0].clientX;bar.ontouchend=e=>{if(touch==null)return;let dx=e.changedTouches[0].clientX-touch;if(Math.abs(dx)>55)stepModel(dx<0?1:-1);touch=null};
+}
+function stepModel(direction,dragOffset=0){
+ if(busy||nativeReading||catalog.length<2)return Promise.resolve(false);
+ const id=catalog[(catalog.findIndex(m=>m.id===activeId)+direction+catalog.length)%catalog.length].id;
+ return choose(id,undefined,undefined,{animate:true,direction,dragOffset});
 }
 async function importSelection(list){
   if(!list.length)return;

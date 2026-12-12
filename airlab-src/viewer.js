@@ -129,7 +129,7 @@ async function initViewer(){
    gl.disable(gl.POLYGON_OFFSET_FILL)
   };
  }else{
-  const ctx=canvas.getContext('2d');canvas.title='当前使用兼容渲染，旋转速度取决于 CPU';
+  const ctx=canvas.getContext('2d');
   draw=()=>raster(ctx,meshes,rot,ex,mode,focus,S*ratio,D);
  }
  const hotData=[
@@ -221,11 +221,44 @@ $('leaders').innerHTML=lines;
   }
   if(b.dataset.go){dismiss();if(stage.classList.contains('large'))toggleFull()}
  });
- const pointers=new Map();let prev=0;
+ const pointers=new Map();let prev=0,gesture=null;
+ canvas.removeAttribute('title');
+ canvas.setAttribute('aria-label','左右拖动切换模型，右键拖动或方向键旋转，滚轮或双指缩放，Home 复位');
+ canvas.oncontextmenu=e=>e.preventDefault();
  const distance=()=>{let [a,b]=[...pointers.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
- canvas.onpointerdown=e=>{anim=0;toggleAuto(false);dismiss();canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2)prev=distance()};
- canvas.onpointermove=e=>{let old=pointers.get(e.pointerId);if(!old)return;let x=e.clientX,y=e.clientY;pointers.set(e.pointerId,{x,y});if(pointers.size===2){let d=distance();zoom=clamp(zoom*d/Math.max(prev,1),.52,3.3);prev=d}else{yaw-=(x-old.x)*.009;pitch=clamp(pitch+(y-old.y)*.009,-pi/2,pi/2);cam=0;$('camera').querySelector('span').textContent='透视'}request()};
- canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>pointers.delete(e.pointerId);
+ canvas.onpointerdown=e=>{
+  if(busy||stage.dataset.transition)return;
+  anim=0;toggleAuto(false);dismiss();canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===1)gesture={x:e.clientX,y:e.clientY,time:performance.now(),rotate:e.button===2,multi:false,offset:0};
+  if(pointers.size===2){prev=distance();if(gesture)gesture.multi=true;if(orbit)restoreOrbitLive();canvas.style.transform=''}
+ };
+ canvas.onpointermove=e=>{
+  const old=pointers.get(e.pointerId);if(!old||busy)return;
+  const x=e.clientX,y=e.clientY;pointers.set(e.pointerId,{x,y});
+  if(pointers.size===2){
+   const d=distance();zoom=clamp(zoom*d/Math.max(prev,1),.52,3.3);prev=d;
+   yaw-=(x-old.x)*.0045;pitch=clamp(pitch+(y-old.y)*.0045,-pi/2,pi/2);
+  }else if(gesture?.rotate||catalog.length<2){
+   yaw-=(x-old.x)*.009;pitch=clamp(pitch+(y-old.y)*.009,-pi/2,pi/2);
+  }else if(gesture&&!gesture.multi){
+   const dx=x-gesture.x,dy=y-gesture.y;
+   if(Math.abs(dx)>Math.abs(dy)*1.15&&Math.abs(dx)>10){
+    gesture.offset=clamp(dx*.65,-stage.clientWidth*.42,stage.clientWidth*.42);
+    if(!orbitDrag(dx))canvas.style.transform='translate3d('+gesture.offset+'px,0,0)';
+   }else if(!gesture.offset)pitch=clamp(pitch+(y-old.y)*.009,-pi/2,pi/2);
+  }
+  cam=0;$('camera').querySelector('span').textContent='透视';request();
+ };
+ function endGesture(e,cancel=false){
+  if(!pointers.has(e.pointerId))return;pointers.delete(e.pointerId);
+  if(pointers.size)return;
+  const g=gesture;gesture=null;
+  const direction=g&&!cancel&&!g.rotate&&!g.multi?modelSwipeDirection(e.clientX-g.x,e.clientY-g.y,performance.now()-g.time,stage.clientWidth):0;
+  if(direction&&catalog.length>1&&!busy&&!nativeReading){stepModel(direction,g.offset);return;}
+  const offset=g?.offset||0;if(orbit){settleOrbit(reduced);return;}canvas.style.transform='';
+  if(offset&&!reduced)canvas.animate([{transform:'translateX('+offset+'px)'},{transform:'translateX(0)'}],{duration:220,easing:'ease-out'});
+ }
+ canvas.onpointerup=e=>endGesture(e);canvas.onpointercancel=canvas.onlostpointercapture=e=>endGesture(e,true);
  canvas.addEventListener('wheel',e=>{e.preventDefault();anim=0;zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.52,3.3);request()},{passive:false});
  canvas.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','+','-'].includes(e.key))return;e.preventDefault();toggleAuto(false);if(e.key==='Home')return go(0);yaw+=(e.key==='ArrowLeft'?.12:e.key==='ArrowRight'?-.12:0);pitch=clamp(pitch+(e.key==='ArrowUp'?.12:e.key==='ArrowDown'?-.12:0),-pi/2,pi/2);zoom=clamp(zoom+(e.key==='+'?.1:e.key==='-'?-.1:0),.52,3.3);request()};
  window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').open){if(!$('partInfo').hidden)dismiss();else if(stage.classList.contains('large'))toggleFull()}});
@@ -237,18 +270,39 @@ $('leaders').innerHTML=lines;
  document.addEventListener('visibilitychange',request);new ResizeObserver(request).observe(stage);
  canvas.onwebglcontextlost=e=>{e.preventDefault();$('loading').hidden=false;$('loading').textContent='图形上下文已中断，请重新加载页面。'};
 
+ function snapshotModel(){
+  const preview=document.createElement('canvas');preview.width=Math.min(1536,canvas.width);preview.height=Math.round(preview.width*canvas.height/canvas.width);
+  preview.getContext('2d').drawImage(canvas,0,0,preview.width,preview.height);return preview.toDataURL('image/png');
+ }
+ captureModelPreview=model=>{
+  if(model===undefined)return snapshotModel();
+  const previous=meshes,previousCustom=custom;
+  const culled=gl&&gl.isEnabled(gl.CULL_FACE);
+  const temporary=(model?model.meshes:builtIn).map(m=>({...m}));
+  try{
+   meshes=temporary;custom=model;uploadMeshes();if(gl)model?gl.disable(gl.CULL_FACE):gl.enable(gl.CULL_FACE);render();
+   return snapshotModel();
+  }finally{
+   if(gl)for(const m of temporary){gl.deleteVertexArray(m.vao);for(const b of [m.pb,m.nb,m.fb,m.eb])gl.deleteBuffer(b)}
+   meshes=previous;custom=previousCustom;if(gl)culled?gl.enable(gl.CULL_FACE):gl.disable(gl.CULL_FACE);render();
+  }
+ };
  const title=stage.querySelector('.modelTitle'),originalTitle=title.innerHTML;
- replaceModel=(model,rec)=>{
+ replaceModel=(model,rec,options={})=>orbitTransition(canvas,stage,()=>{
   toggleAuto(false);dismiss();measuring=false;ex=0;
+  stage.querySelector('.cadNote').setAttribute('aria-pressed','false');
   if(gl)for(let m of meshes){gl.deleteVertexArray(m.vao);for(let b of [m.pb,m.nb,m.fb,m.eb])gl.deleteBuffer(b)}
   custom=model;meshes=model?model.meshes:builtIn;uploadMeshes();
   if(gl)model?gl.disable(gl.CULL_FACE):gl.enable(gl.CULL_FACE);
-  title.innerHTML=model?'<div><span class="live"></span><span class="modelName">'+esc(rec.name)+'</span></div><button class="flat" id="details">'+model.count+' 个分组 · 查看详情</button>':originalTitle;
+  title.innerHTML=model?'<div><span class="live"></span><span class="modelName">'+esc(rec.name)+'</span></div><button class="flat" id="details">'+model.count+' 个分组 · '+(model.cadParts?'CAD 边线 · ':'')+'查看详情</button>':originalTitle;
+  stage.querySelector('[data-mode=wire]').title=model?(model.cadParts?'SW 实体 CAD 边线，读取状态见详情':'网格特征边；SW 旧版本可点击更新 CAD 边线'):'Demo 预计算特征边';
   if(model)$('details').onclick=()=>rec.sw?swInfo(rec,model):modal('装配详情','<p>'+esc(rec.name)+'</p><p>原始坐标范围 '+model.size.map(v=>fmt(v)).join(' × ')+'（源文件单位）</p><p>按文件、OBJ 分组或连通网格拆分。爆炸方向按分组中心估算，仅供展示。</p><p>'+rec.files.map(f=>esc(f.name)).join(' · ')+'</p>');
   for(let el of stage.querySelectorAll('.cadNote,[data-view=tags],.orient'))el.hidden=!!model;
   stage.querySelector('[data-mode=explode]').disabled=model?.count===1;
-  stage.querySelector('[data-mode=solid]').click();go(0);render()
- };
+  if(options.animate){anim=0;if(mode==='explode'&&model?.count===1)mode='solid';ex=mode==='explode'?1:0;stage.querySelectorAll('[data-mode]').forEach(el=>el.classList.toggle('active',el.dataset.mode===mode))}
+  else{stage.querySelector('[data-mode=solid]').click();go(0)}
+  render()
+ },options,reduced);
  $('loading').hidden=true;render();stage.dataset.ready=gl?'webgl':'cpu';
 }
 // Software fallback for machines without a WebGL context.
@@ -267,8 +321,21 @@ function raster(ctx,meshes,r,ex,mode,focus,s,D){
    for(let yy=miny;yy<=maxy;yy++)for(let xx=minx;xx<=maxx;xx++){
     let v=((xx-x)*e-(yy-y)*d)/det,q=((yy-y)*b-(xx-x)*c)/det;if(v<0||q<0||v+q>1)continue;
     let z=a[j+2]*(1-v-q)+a[k+2]*v+a[l+2]*q,ix=yy*w+xx;if(z<zbuf[ix])continue;zbuf[ix]=z;
-    let col=mode==='wire'?(Math.min(v,q,1-v-q)<.025?[.35,.92,1]:[.05,.2,.25]):m.id===focus?[.3,.9,1]:m.color;
+    let col=mode==='wire'?[.05,.2,.25]:m.id===focus?[.3,.9,1]:m.color;
     for(let t=0;t<3;t++)out[4*ix+t]=col[t]*L*255;out[4*ix+3]=255
+   }
+  }
+ }
+ if(mode==='wire')for(const m of meshes){
+  const p=m.pos,[dx,dy,dz]=m.shift.map(t=>t*ex);
+  const project=i=>{let x=p[i*3]/200+dx,y=p[i*3+1]/200+dy,z=p[i*3+2]/200+dz,Z=x*r[2]+y*r[5]+z*r[8],k=s/(1-D*Z);return [w/2+(x*r[0]+z*r[6])*k,h*.45-(x*r[1]+y*r[4]+z*r[7])*k,Z]};
+  for(let i=0;i<m.edges.length;i+=2){
+   const a=project(m.edges[i]),b=project(m.edges[i+1]),steps=Math.max(1,Math.ceil(Math.max(Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]))));
+   for(let j=0;j<=steps;j++){
+    const t=j/steps,x=Math.round(a[0]+(b[0]-a[0])*t),y=Math.round(a[1]+(b[1]-a[1])*t),z=a[2]+(b[2]-a[2])*t;
+    if(x<0||y<0||x>=w||y>=h)continue;const ix=y*w+x;
+    if(z<zbuf[ix]-.35)continue;
+    out[ix*4]=90;out[ix*4+1]=225;out[ix*4+2]=247;out[ix*4+3]=255;
    }
   }
  }

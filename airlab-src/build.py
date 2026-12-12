@@ -5,7 +5,7 @@ def read(f):return (p/f).read_text(encoding='utf8')
 s=read('index.html')
 for tag,file in [('STYLE','style.css'),('BASE','base.js'),('RULES','rules.js'),('VIEWER','viewer.js'),('PARTS','parts.json')]:
  s=s.replace('/*'+tag+'*/',read(file))
-app='\n'.join(read(f) for f in ['app.js','dashboard.js','tools.js','records.js','solidworks.js','shading.js','library.js','main.js'] if (p/f).exists())
+app='\n'.join(read(f) for f in ['app.js','dashboard.js','tools.js','records.js','solidworks.js','shading.js','library.js','share.js','transition.js','orbit.js','main.js'] if (p/f).exists())
 s=s.replace('/*APP*/',app).replace('/*CAD*/',base64.b64encode((p/'assembly.gz').read_bytes()).decode())
 texture=Path('D:/Software/SolidWorks 2025/SOLIDWORKS/data/Images/textures/plastic/composite/carbon fiber eproxy.jpg')
 s=s.replace('/*CARBON_TEXTURE*/',base64.b64encode(texture.read_bytes()).decode() if texture.exists() else '')

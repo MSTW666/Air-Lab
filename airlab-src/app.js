@@ -99,17 +99,21 @@ function validate(s){
  return o
 }
 function storageUI(){
+ if(sharedData&&shareStorageVolatile){
+  $('saved').textContent='分享版 · 修改暂存';$('saved').classList.add('warn');$('storageWarning').hidden=false;
+  $('storageWarning').textContent='浏览器本地存储不可用。内置模型仍可切换查看，修改仅保留当前窗口，关闭前请导出当前版本 JSON 备份。';return;
+ }
  $('saved').textContent=persist&&!corrupt?'已本地保存':'请导出备份';$('saved').classList.toggle('warn',!persist||corrupt);
  $('storageWarning').hidden=persist&&!corrupt;$('storageWarning').textContent=corrupt?'发现无法解析的本地记录，已暂停覆盖。请先在数据管理中导出原始记录，再导入有效备份。':'本地存储不可用或空间不足。当前修改仅保留在此页面，关闭前请导出 JSON 备份。'
 }
 function save(){
  dirty=true;
- if(!corrupt)try{localStorage.setItem(key,JSON.stringify(state));persist=true}catch{persist=false}
+ if(!corrupt)try{appStorage.setItem(key,JSON.stringify(state));persist=true}catch{persist=false}
  storageUI()
 }
 function readStorage(){
  let raw;
- try{raw=localStorage.getItem(key);if(raw==null)raw=localStorage.getItem('gmaster.airlab.v1');if(raw!=null){state=validate(JSON.parse(raw))}else localStorage.setItem(key,JSON.stringify(state))}
+ try{raw=appStorage.getItem(key);if(raw==null&&!sharedData)raw=appStorage.getItem('gmaster.airlab.v1');if(raw!=null){state=validate(JSON.parse(raw))}else appStorage.setItem(key,JSON.stringify(state))}
  catch{if(raw!=null)corrupt=true;else persist=false}
  storageUI()
 }

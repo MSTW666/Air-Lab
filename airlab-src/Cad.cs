@@ -41,6 +41,7 @@ class Cad {
     var instances=new List<object>();var warnings=new List<string>();var geometry=new List<string>();
     var ids=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
     var surfaceCache=new Dictionary<string,SurfaceMesh[]>(StringComparer.OrdinalIgnoreCase);
+    var edgeCache=new Dictionary<string,CadEdgeData>(StringComparer.OrdinalIgnoreCase);
     int skipped=0;long total=0;
     foreach(IComponent2 c in (object[])asm.GetComponents(false)){
      string name="未知实例";
@@ -90,14 +91,24 @@ class Cad {
        }
        File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"appearance-report.txt"),name+" | surface groups="+surfaces.Length+"\r\n");
       }catch(Exception error){warnings.Add(name+" · 面级外观回退："+error.Message);File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"appearance-report.txt"),name+" | surface error="+error.ToString()+"\r\n");}
-      instances.Add(new {name,conf,idx,matrix,appearance,material,surfaces});
+      CadEdgeData cadEdges;
+      if(!edgeCache.TryGetValue(key,out cadEdges)){
+       try{cadEdges=CadEdges.Read(part,geometry,n=>{if(progress!=null)progress("读取 CAD 边线："+name+" · "+n+" 条");});edgeCache[key]=cadEdges;}
+       catch(Exception error){cadEdges=null;warnings.Add(name+" · CAD 边线读取失败："+error.Message);}
+      }
+      if(cadEdges!=null&&cadEdges.failed>0)warnings.Add(name+" · "+cadEdges.failed+" 条 CAD 边线未能读取");
+      instances.Add(new {name,conf,idx,matrix,appearance,material,surfaces,cadEdges});
      }catch(Exception e){warnings.Add(name+" · "+e.Message);}
      if(total>1000000)throw new Exception("总装超过 100 万三角面，请选择简化配置或子装配体。");
     }
     if(instances.Count==0)throw new Exception("未读取到可见零件。请确认所有引用文件可用，必要时使用 Pack and Go 整理引用。");
     return new {type="sw",unique=ids.Count,sourcePath=path,name=Path.GetFileNameWithoutExtension(path),instances,geometry,warnings,skipped,err,warn};
    }finally{
-    try{if(doc!=null)sw.CloseDoc(doc.GetTitle());}finally{sw.CommandInProgress=false;if(!sw.Visible||sw.GetDocumentCount()==0)sw.ExitApp();}
+    // A private /embed instance may exit when its last document closes.
+    // Cleanup must not discard a successfully extracted payload in that case.
+    try{sw.CommandInProgress=false;}catch(COMException){}
+    try{if(doc!=null)sw.CloseDoc(doc.GetTitle());}catch(COMException){}
+    try{sw.ExitApp();}catch(COMException){}
    }
   }
  }

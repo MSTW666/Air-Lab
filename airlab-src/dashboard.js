@@ -34,7 +34,8 @@ function switchTab(k,q){
  if(!pages[k])return;current=k;
  $$('main section').forEach(el=>el.classList.toggle('active',el.id===k));$$('nav button').forEach(el=>el.classList.toggle('active',el.dataset.go===k));
  if(lists[k]&&q){filters[k]={q,status:'all',type:'all'};renderChecks(k)}
- update();window.scrollTo(0,0);if(innerWidth<=900)document.querySelector('nav button.active').scrollIntoView({block:'nearest',inline:'center'})
+ const more=$('navMore');if(more){more.classList.toggle('active',!['overview','calc','bom'].includes(k));more.setAttribute('aria-label',!['overview','calc','bom'].includes(k)?'更多，当前：'+pages[k][0]:'更多功能')}
+ update();window.scrollTo(0,0);
 }
 function update(){
  const a=assess();drawHeader();

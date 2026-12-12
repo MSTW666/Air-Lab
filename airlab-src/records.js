@@ -130,7 +130,7 @@ function setup(){
     state.fields.cmass=$('cmass').value=String(b.total);simulate('cmass');save();update();break}
    case 'clearCalc':for(let id in modes)state.fields[id]=$(id).value='';state.calcMode='';save();update();break;
    case 'export':download('RM2027-AirLab-backup.json',JSON.stringify(state,null,2),'application/json');dirty=false;break;
-   case 'raw':download('AirLab-original.txt',localStorage.getItem(key)??localStorage.getItem('gmaster.airlab.v1'),'text/plain');break;
+   case 'raw':download('AirLab-original.txt',appStorage.getItem(key)??appStorage.getItem('gmaster.airlab.v1'),'text/plain');break;
    case 'import':$('file').click();break;
    case 'csv':csv('BOM',bomRows());break;
    case 'testCSV':csv('测试记录',testRows());break;
