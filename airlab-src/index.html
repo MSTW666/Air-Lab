@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; font-src data:; object-src 'none'; base-uri 'none'">
+<title>AirLab · GMASTER 2027 空中系统设计与检录</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<aside>
+ <div class="brand"><svg viewBox="0 0 44 40" width="42" height="38" aria-hidden="true"><path fill="#79E5F2" d="M2 32 21 2h8L10 32zm13 0L30 9l11 23h-9l-4-9-6 9z"/><path fill="#e1fcff" d="M0 13h11L6 21z"/></svg><div><strong>AIR<span>LAB</span></strong><small>GMASTER  /  RM2027</small></div></div>
+ <nav id="nav"></nav>
+ <div class="asidefoot"><button data-action="about" class="flat"><i data-i="book"></i> 规则与版本 <i data-i="arrow"></i></button><div class="version">RMUC 2027 <b>V1.0.0</b></div></div>
+</aside>
+<div id="shell">
+<header>
+ <label class="project"><i data-i="folder"></i><input id="project" data-field="project" aria-label="项目名称" placeholder="未命名项目" title="编辑项目名称"><i data-i="edit"></i></label>
+ <div class="headtools"><span id="saved"></span><button data-action="import" title="导入 JSON" aria-label="导入 JSON"><i data-i="upload"></i><span>导入</span></button><button data-action="print" title="打印全部记录" aria-label="打印全部记录"><i data-i="print"></i></button><button class="primary" data-action="export" aria-label="导出 JSON 备份" title="导出 JSON 备份"><i data-i="download"></i><span>导出备份</span></button></div>
+ <input type="file" id="file" accept="application/json,.json" hidden>
+</header>
+<main>
+ <div id="storageWarning" role="alert" hidden></div>
+ <div class="heading"><div><h1 id="title"></h1><span id="en"></span></div><div id="headRight"></div></div>
+ <section id="overview" class="active">
+  <div id="library"><button data-step="-1" aria-label="上一个模型">‹</button><select id="versions" aria-label="选择模型版本"></select><button data-step="1" aria-label="下一个模型">›</button><b id="versionCount"></b><small>本机版本库 · 左右滑动切换 · JSON 仅备份当前版本数据</small><button id="addModel" class="primary">＋ OBJ / STL</button><input hidden multiple type="file" id="modelFiles" accept=".obj,.stl"></div><div class="heroGrid">
+   <article id="stage" aria-label="小飞机总装三维视图">
+    <div class="grid"></div><div class="horizon"></div>
+    <svg id="floor" viewBox="-360 -105 720 210" aria-hidden="true"></svg>
+    <div class="shadow"></div>
+    <div class="modelTitle"><div><span class="live"></span>小飞机总装 <b>DEMO</b></div><button class="flat" data-action="modelInfo">65 个零件实例 <i data-i="info"></i></button></div>
+    <button class="cadNote" data-view="measure" aria-pressed="false" title="显示 CAD 外廓估算"><i data-i="ruler"></i>外廓复测</button><canvas id="model" tabindex="0" aria-label="拖动旋转，滚轮或双指缩放，方向键旋转，Home 复位"></canvas>
+    <div id="loading">正在载入本地装配模型…</div>
+    <svg id="leaders" aria-hidden="true"></svg><div id="tags"></div>
+    <div class="viewtools">
+     <button data-view="full" title="放大视窗" aria-label="放大视窗"><i data-i="full"></i></button>
+     <button data-view="reset" title="恢复默认视角" aria-label="恢复默认视角"><i data-i="reset"></i></button>
+     <button data-view="auto" title="自动旋转" aria-label="自动旋转"><i data-i="orbit"></i></button>
+     <button data-view="tags" class="active" title="零件标注" aria-label="零件标注"><i data-i="pin"></i></button>
+    </div>
+    <div class="orient"><svg id="axes" viewBox="-40 -40 80 80"></svg></div>
+    <div class="modes"><button class="active" data-mode="solid"><i data-i="cube"></i>实体</button><button data-mode="wire"><i data-i="wire"></i>线框</button><button data-mode="explode"><i data-i="layers"></i>爆炸图</button></div>
+    <button id="camera" data-view="camera" class="flat" title="轻触切换视角"><i data-i="view"></i><span>透视</span><i data-i="next"></i></button>
+    <div id="partInfo" hidden></div>
+   </article>
+   <article id="progress" class="panel"></article>
+  </div>
+  <div class="subhead"><h2>关键参数 <small>DESIGN LIMITS</small></h2><button class="link" data-go="calc">参数计算 <i data-i="arrow"></i></button></div>
+  <div class="cards" id="metrics"></div>
+  <div id="overviewDetail"></div>
+ </section>
+ <section id="calc"></section><section id="bom"></section><section id="energy"></section>
+ <section id="drone"></section><section id="hangar"></section><section id="common"></section><section id="tests"></section><section id="data"></section>
+ <footer><span>GMASTER · AIRLAB</span><span>设计自查仅供参考，检录结论以官方为准</span></footer>
+</main>
+</div>
+<dialog id="modal"><div class="modalhead"><h2 id="modalTitle"></h2><button data-action="close" title="关闭" aria-label="关闭"><i data-i="close"></i></button></div><div id="modalContent"></div></dialog>
+<div id="toast" role="status" hidden></div><div id="paper"></div>
+<noscript>请启用 JavaScript 使用离线自查工具。</noscript>
+<script>
+'use strict';
+/*BASE*/
+/*RULES*/
+/*APP*/
+/*VIEWER*/
+</script>
+<script id="cad" type="application/octet-stream">/*CAD*/</script>
+<script>start();initViewer().then(initLibrary).catch(viewerError);</script>
+</body></html>

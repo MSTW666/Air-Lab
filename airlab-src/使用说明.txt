@@ -1,0 +1,9 @@
+GMASTER AirLab 2027
+用新版 Edge 或 Chrome 双击打开 dist/RM2027_AirLab.html。运行只需要此文件，无需安装依赖或启动服务。
+拖动旋转，滚轮或双指缩放，点击右下角切换视角。外廓复测显示 Demo 网格估算值。颜色与展开位移用于展示。
+移动文件或更换浏览器前导出 JSON。旧版请先导出再导入，新拆出的条款需复核。
+规则依据为用户提供的两份 20261015 V1.0.0 手册，仅供自查。航行外观灯自测要求待更新。
+源码目录 airlab-src 已带处理后的网格，使用 Python 3 运行 airlab-src/build.py 即可重新构建。无需重跑 CAD 提取。
+可选回归测试需要 Node.js、Playwright 和 Microsoft Edge。在根目录创建 tmp/airlab 后运行 node airlab-src/test.cjs。
+原始 CAD 和 PDF 不包含在源码包中。Extract.cs、Bake.cs 和 pack.py 保留为本机网格处理参考，依赖本机 SOLIDWORKS、.NET 与 NumPy 及特定路径。
+模型库支持分组 OBJ、二进制及文本 STL。一次多选作为一个版本。模型保存在当前浏览器 IndexedDB，JSON 只含当前版本的表单记录。请另存原始模型。保留 HTML 路径以便读取已有记录。
